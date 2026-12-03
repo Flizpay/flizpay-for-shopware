@@ -55,22 +55,26 @@ bin/console cache:clear
 
 ## Configuration
 
+Configure API credentials and webhook settings under **All sales channels**. Payment initiation and webhook signature verification read the global configuration; credentials saved only for an individual sales channel are not sufficient.
+
+For an existing Shopware integration, read [Saving Settings or Changing Domains](#saving-settings-or-changing-domains) before saving changes.
+
 ### Step 1: Access Plugin Settings
 
 1. Log in to your Shopware Administration panel
 2. Navigate to **Settings > Extensions > FLIZpay Payment**
+3. Select **All sales channels**
 
 ### Step 2: Enter API Credentials
 
-1. Enter your **API Key** from your FLIZpay merchant dashboard
-2. The plugin will automatically validate your credentials
+1. For initial setup, enter your **API Key** from your FLIZpay merchant dashboard
+2. Click **Save** to configure the gateway. The plugin registers the webhook URL and requests a webhook key
 
 ### Step 3: Configure Webhook
 
-1. Copy the **Webhook URL** displayed in the settings
-2. Add this URL to your FLIZpay merchant dashboard
-3. Click **Test Connection** to verify the webhook is working
-4. The status indicator will turn green when configured correctly
+1. Check that the **Webhook URL** displayed in the settings uses your public HTTPS shop URL and the `/flizpay/webhook` path
+2. Verify that the same URL is registered in your FLIZpay merchant dashboard
+3. Wait for webhook verification. The status indicator turns green when the test webhook is received successfully
 
 ### Step 4: Enable Payment Method
 
@@ -85,14 +89,20 @@ The webhook is essential for payment confirmation. FLIZpay sends payment status 
 **Webhook URL format:**
 
 ```
-https://your-shop.com/api/flizpay/webhook
+https://your-shop.com/flizpay/webhook
 ```
+
+**Signature verification:**
+
+The plugin verifies the `X-FLIZ-SIGNATURE` header using HMAC-SHA256 over the raw request body and the configured webhook key (`FlizpayForShopware.config.webhookKey`). The key is read from the global configuration under **All sales channels**.
 
 **Requirements:**
 
 - Your shop must be accessible via HTTPS
 - The webhook endpoint must be reachable from the internet
 - Firewall must allow incoming POST requests from FLIZpay servers
+
+If your firewall requires an IP allowlist, ask FLIZpay support for the currently verified outbound IP addresses before configuring it. No verified IP list is provided here.
 
 ## Discount Feature
 
@@ -148,12 +158,18 @@ Configure in plugin settings:
 3. Verify customer was redirected back from FLIZpay
 4. Contact FLIZpay support with transaction ID
 
+### Saving Settings or Changing Domains
+
+In plugin 1.1.0, saving settings reruns webhook configuration. For an active Shopware integration, the backend can reject the webhook-key request. The plugin then clears its stored API key and resets the webhook status, which can interrupt payments even when the API key was unchanged.
+
+Do not rely on pressing **Save** after a domain change to restore the connection. Contact FLIZpay support to coordinate domain or configuration changes for an active integration. Verify the registered webhook URL, API key, and webhook status before accepting payments again.
+
 ### API Connection Issues
 
 1. Verify API key is correct
 2. Check network connectivity to FLIZpay servers
 3. Ensure no firewall is blocking outgoing requests
-4. Try the connection test in plugin settings
+4. If the problem appeared after saving settings, see [Saving Settings or Changing Domains](#saving-settings-or-changing-domains)
 
 ## Logs
 
