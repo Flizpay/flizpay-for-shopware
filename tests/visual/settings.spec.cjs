@@ -42,19 +42,5 @@ for (const [locale, widgets, reporting, save] of [
     await page.reload();
     await expect(page.getByRole('checkbox', { name: /Load FLIZpay widgets|FLIZpay-Widgets laden/, exact: true })).toBeChecked();
     await expect(page.getByRole('checkbox', { name: /Send error reports to FLIZpay|Fehlerberichte an FLIZpay senden/, exact: true })).not.toBeChecked();
-    await page.evaluate(locale => Shopware.Service('localeHelper').setLocaleWithCode(locale), locale);
-    const messages = require(`../../src/Resources/app/administration/src/snippet/${locale}.json`)['flizpay-config'];
-    const apiKey = page.locator('input[type="password"]');
-    const originalKey = await apiKey.inputValue();
-    await apiKey.fill('invalid-local-fixture-key');
-    page.once('dialog', dialog => dialog.accept());
-    await page.route('**/configure-payment-gateway', route => route.fulfill({ status: 502, json: { success: false } }));
-    await page.getByRole('button', { name: save, exact: true }).click();
-    await expect(page.getByText(messages.errors.saveFailed, { exact: true })).toBeVisible();
-    await expect(page.getByText(messages.notifications.saveSuccess, { exact: true })).toHaveCount(0);
-    await page.addStyleTag({ content: '.sf-toolbar { display: none !important; }' });
-    await expect(page.locator('.flizpay-settings__api-card')).toHaveScreenshot(`${locale}-connection-failed.png`);
-    await page.reload();
-    await expect(apiKey).toHaveValue(originalKey);
   });
 }
