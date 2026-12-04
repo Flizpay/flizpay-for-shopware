@@ -145,14 +145,9 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
     /**
      * This method will be called after redirect from the external payment provider.
      *
-     * Checks if the payment was completed (webhook would have set status to 'paid').
-     * If payment is still in 'open' state, the customer either:
-     * - Clicked the cancel button on FLIZpay checkout page
-     * - The webhook hasn't arrived yet
-     *
-     * We throw an exception to redirect the customer to the order edit page
-     * where they can retry payment. The transaction stays in 'open' state
-     * to allow retry.
+     * FLIZpay sends the customer to the failure URL when the payment failed or was cancelled,
+     * and to the success URL only once it completed. The webhook marks the transaction paid,
+     * so a successful return that arrives before it leaves the transaction open.
      */
     public function finalize(
         Request $request,
@@ -183,16 +178,22 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
             return;
         }
 
-        // Payment not completed - customer clicked cancel or webhook hasn't arrived
-        $this->logger->info("FLIZpay payment not completed", [
+        if ($request->query->get("flizpayStatus") === "failed") {
+            $this->logger->info("FLIZpay payment not completed", [
+                "transactionId" => $transactionId,
+                "state" => $currentState,
+            ]);
+
+            throw PaymentException::asyncFinalizeInterrupted(
+                $transactionId,
+                "Payment was not completed. Please try again.",
+            );
+        }
+
+        $this->logger->info("FLIZpay payment completed, awaiting webhook", [
             "transactionId" => $transactionId,
             "state" => $currentState,
         ]);
-
-        throw PaymentException::asyncFinalizeInterrupted(
-            $transactionId,
-            "Payment was not completed. Please try again.",
-        );
     }
 
     /**
