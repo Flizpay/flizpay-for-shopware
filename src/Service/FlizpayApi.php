@@ -103,7 +103,7 @@ class FlizpayApi
             "generate_webhook_key" => function (?array $body): array {
                 return [
                     "path" => "/business/generate-webhook-key",
-                    "method" => "get",
+                    "method" => "post",
                     "options" => [
                         "headers" => [
                             "Content-type" => "application/json",
