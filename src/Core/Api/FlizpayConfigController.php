@@ -59,7 +59,7 @@ class FlizpayConfigController extends AbstractController
 
     /**
      * Configure payment gateway - called when admin saves settings
-     * Follows WooCommerce plugin flow: generate_webhook_url -> get_webhook_key -> fetch_public_id
+     * Flow: get_webhook_key -> generate_webhook_url -> fetch_public_id
      */
     #[
         Route(
@@ -145,6 +145,56 @@ class FlizpayConfigController extends AbstractController
                 $salesChannelId,
             );
 
+            if ($apiKeyChanged || !$hasWebhookKey) {
+                try {
+                    $this->logger->debug(
+                        "Calling flizpayApiService->get_webhook_key()",
+                    );
+                    $webhookKey = $this->flizpayApiService->get_webhook_key();
+                    $this->logger->debug("get_webhook_key() returned", [
+                        "hasWebhookKey" => !empty($webhookKey),
+                        "webhookKeyLength" => strlen($webhookKey ?? ""),
+                    ]);
+
+                    if (empty($webhookKey)) {
+                        throw new \RuntimeException(
+                            "Failed to retrieve webhook key from Flizpay",
+                        );
+                    }
+
+                    $this->logger->info("Saving webhook key to config");
+                    $this->systemConfigService->set(
+                        "FlizpayForShopware.config.webhookKey",
+                        $webhookKey,
+                        $salesChannelId,
+                    );
+                } catch (\Exception $e) {
+                    $this->logger->error("Failed to get webhook key", [
+                        "error" => $e->getMessage(),
+                        "trace" => $e->getTraceAsString(),
+                    ]);
+
+                    $this->sentryReporter->report($e, [
+                        "step" => "get_webhook_key",
+                    ]);
+
+                    $this->restorePreviousConnection(
+                        $previousConnection,
+                        $salesChannelId,
+                    );
+
+                    return new JsonResponse(
+                        [
+                            "success" => false,
+                            "message" =>
+                                "Failed to authenticate with Flizpay API. Please check your API key.",
+                            "error" => $e->getMessage(),
+                        ],
+                        401,
+                    );
+                }
+            }
+
             try {
                 $this->logger->debug(
                     "Calling flizpayApiService->generate_webhook_url()",
@@ -204,56 +254,6 @@ class FlizpayConfigController extends AbstractController
                     ],
                     401,
                 );
-            }
-
-            if ($apiKeyChanged || !$hasWebhookKey) {
-                try {
-                    $this->logger->debug(
-                        "Calling flizpayApiService->get_webhook_key()",
-                    );
-                    $webhookKey = $this->flizpayApiService->get_webhook_key();
-                    $this->logger->debug("get_webhook_key() returned", [
-                        "hasWebhookKey" => !empty($webhookKey),
-                        "webhookKeyLength" => strlen($webhookKey ?? ""),
-                    ]);
-
-                    if (empty($webhookKey)) {
-                        throw new \RuntimeException(
-                            "Failed to retrieve webhook key from Flizpay",
-                        );
-                    }
-
-                    $this->logger->info("Saving webhook key to config");
-                    $this->systemConfigService->set(
-                        "FlizpayForShopware.config.webhookKey",
-                        $webhookKey,
-                        $salesChannelId,
-                    );
-                } catch (\Exception $e) {
-                    $this->logger->error("Failed to get webhook key", [
-                        "error" => $e->getMessage(),
-                        "trace" => $e->getTraceAsString(),
-                    ]);
-
-                    $this->sentryReporter->report($e, [
-                        "step" => "get_webhook_key",
-                    ]);
-
-                    $this->restorePreviousConnection(
-                        $previousConnection,
-                        $salesChannelId,
-                    );
-
-                    return new JsonResponse(
-                        [
-                            "success" => false,
-                            "message" =>
-                                "Failed to authenticate with Flizpay API. Please check your API key.",
-                            "error" => $e->getMessage(),
-                        ],
-                        401,
-                    );
-                }
             }
 
             // Step 3: Public id for on-site messaging (non-critical). A new key gets a fresh id.
