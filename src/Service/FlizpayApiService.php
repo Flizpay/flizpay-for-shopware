@@ -28,12 +28,7 @@ class FlizpayApiService
         return $response["webhookKey"] ?? null;
     }
 
-    /**
-     * Register webhook URL with FLIZpay backend.
-     *
-     * @return array{webhookUrl: string, businessId: string|null}|null
-     */
-    public function generate_webhook_url(): ?array
+    public function get_webhook_url(): string
     {
         // Generate absolute URL with HTTPS
         $webhookUrl = $this->router->generate(
@@ -53,6 +48,18 @@ class FlizpayApiService
             $path = parse_url($webhookUrl, PHP_URL_PATH);
             $webhookUrl = rtrim($customBaseUrl, "/") . $path;
         }
+
+        return $webhookUrl;
+    }
+
+    /**
+     * Register webhook URL with FLIZpay backend.
+     *
+     * @return array{webhookUrl: string, businessId: string|null}|null
+     */
+    public function generate_webhook_url(): ?array
+    {
+        $webhookUrl = $this->get_webhook_url();
 
         // Register webhook URL with Flizpay backend
         $response = $this->client->dispatch(
