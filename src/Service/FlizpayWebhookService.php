@@ -358,64 +358,62 @@ class FlizpayWebhookService
                 return new JsonResponse(["success" => true], Response::HTTP_OK);
             }
 
-            // Idempotency guard: if the discount was already applied, this is a duplicate webhook
             $customFields = $order->getCustomFields() ?? [];
             if (!empty($customFields["flizpay_discount_applied"])) {
                 $this->logger->info(
-                    "Duplicate webhook detected, discount already applied",
+                    "Discount already applied, skipping it",
                     [
                         "orderId" => $orderId,
                         "previousDiscount" =>
                             $customFields["flizpay_discount_applied"],
                     ],
                 );
-                return new JsonResponse(["success" => true], Response::HTTP_OK);
-            }
+            } else {
+                // Apply the discount BEFORE marking as paid, because the paid state
+                // transition triggers Shopware's order confirmation email.
+                // The email must include the updated totals with the discount applied.
+                if (isset($data["originalAmount"]) && isset($data["amount"])) {
+                    $discount =
+                        (float) $data["originalAmount"] - (float) $data["amount"];
 
-            // Apply the discount BEFORE marking as paid, because the paid state
-            // transition triggers Shopware's order confirmation email.
-            // The email must include the updated totals with the discount applied.
-            if (isset($data["originalAmount"]) && isset($data["amount"])) {
-                $discount =
-                    (float) $data["originalAmount"] - (float) $data["amount"];
-
-                $this->logger->info("Discount fields present in webhook", [
-                    "orderId" => $orderId,
-                    "originalAmount" => $data["originalAmount"],
-                    "amount" => $data["amount"],
-                    "calculatedDiscount" => $discount,
-                ]);
-
-                if ($discount > 0) {
-                    $this->logger->info("Applying discount to order", [
-                        "orderId" => $orderId,
-                        "discount" => $discount,
-                    ]);
-
-                    $this->applyDiscountToOrder(
-                        $order,
-                        $data,
-                        $discount,
-                        $context,
-                    );
-                } else {
-                    $this->logger->warning("No discount detected", [
+                    $this->logger->info("Discount fields present in webhook", [
                         "orderId" => $orderId,
                         "originalAmount" => $data["originalAmount"],
                         "amount" => $data["amount"],
-                        "discount" => $discount,
+                        "calculatedDiscount" => $discount,
                     ]);
+
+                    if ($discount > 0) {
+                        $this->logger->info("Applying discount to order", [
+                            "orderId" => $orderId,
+                            "discount" => $discount,
+                        ]);
+
+                        $this->applyDiscountToOrder(
+                            $order,
+                            $data,
+                            $discount,
+                            $context,
+                        );
+                    } else {
+                        $this->logger->warning("No discount detected", [
+                            "orderId" => $orderId,
+                            "originalAmount" => $data["originalAmount"],
+                            "amount" => $data["amount"],
+                            "discount" => $discount,
+                        ]);
+                    }
+                } else {
+                    $this->logger->warning(
+                        "Discount fields missing from webhook payload",
+                        [
+                            "orderId" => $orderId,
+                            "hasOriginalAmount" => isset($data["originalAmount"]),
+                            "hasAmount" => isset($data["amount"]),
+                            "payload" => $data,
+                        ],
+                    );
                 }
-            } else {
-                $this->logger->warning(
-                    "Discount fields missing from webhook payload",
-                    [
-                        "orderId" => $orderId,
-                        "hasOriginalAmount" => isset($data["originalAmount"]),
-                        "hasAmount" => isset($data["amount"]),
-                        "payload" => $data,
-                    ],
-                );
             }
 
             // Mark as paid AFTER the discount is applied so the confirmation
