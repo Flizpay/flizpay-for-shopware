@@ -160,9 +160,9 @@ Configure in plugin settings:
 
 ### Saving Settings or Changing Domains
 
-In plugin 1.1.0, saving settings reruns webhook configuration. For an active Shopware integration, the backend can reject the webhook-key request. The plugin then clears its stored API key and resets the webhook status, which can interrupt payments even when the API key was unchanged.
+Saving unchanged settings keeps the API key, webhook key and verified connection. If saving a new API key fails, the previous connection is kept.
 
-Do not rely on pressing **Save** after a domain change to restore the connection. Contact FLIZpay support to coordinate domain or configuration changes for an active integration. Verify the registered webhook URL, API key, and webhook status before accepting payments again.
+After a domain change, open the administration on the new domain and press **Save**. The plugin registers the new webhook URL with the existing webhook key, and FLIZpay is hidden at checkout until FLIZpay verifies the new URL.
 
 ### API Connection Issues
 
