@@ -125,7 +125,9 @@ class FlizpayApiService
             "currency" => $currency->getIsoCode(),
             "externalId" => $order->getId(),
             "successUrl" => $returnUrl ?? $this->get_success_url($order),
-            "failureUrl" => $returnUrl ?? $this->get_failure_url($order),
+            "failureUrl" => $returnUrl
+                ? $returnUrl . (str_contains($returnUrl, "?") ? "&" : "?") . "flizpayStatus=failed"
+                : $this->get_failure_url($order),
             "customer" => $customer,
             "source" => $source,
             "metadata" => ["shopwareTransactionId" => $orderTransactionId],
