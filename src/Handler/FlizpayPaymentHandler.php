@@ -115,6 +115,7 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
             // Create FLIZpay transaction
             $redirectUrl = $this->apiService->create_transaction(
                 $order,
+                $transactionId,
                 "plugin",
                 $returnUrl,
             );

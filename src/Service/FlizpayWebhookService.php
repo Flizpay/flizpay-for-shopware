@@ -307,7 +307,11 @@ class FlizpayWebhookService
                 return new JsonResponse(["error" => "Order not found"], 404);
             }
 
-            $transaction = $order->getTransactions()->first();
+            $shopwareTransactionId =
+                $data["metadata"]["shopwareTransactionId"] ?? null;
+            $transaction = $shopwareTransactionId
+                ? $order->getTransactions()->get($shopwareTransactionId)
+                : $order->getTransactions()->first();
 
             if (!$transaction) {
                 $this->logger->error("Transaction not found", [
