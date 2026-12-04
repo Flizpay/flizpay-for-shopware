@@ -6,7 +6,6 @@ use FLIZpay\FlizpayForShopware\Service\FlizpayApiService;
 use FLIZpay\FlizpayForShopware\Service\FlizpaySentryReporter;
 use Psr\Log\LoggerInterface;
 use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionEntity;
-use Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler;
 use Shopware\Core\Checkout\Order\OrderEntity;
 use Shopware\Core\Checkout\Payment\Cart\PaymentHandler\AbstractPaymentHandler;
 use Shopware\Core\Checkout\Payment\Cart\PaymentHandler\PaymentHandlerType;
@@ -19,6 +18,8 @@ use Shopware\Core\Framework\Struct\Struct;
 use Shopware\Core\System\SystemConfig\SystemConfigService;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Request;
+use Symfony\Component\Lock\LockFactory;
+use Shopware\Core\Framework\Uuid\Uuid;
 
 /**
  * Handles FLIZpay payment processing for Shopware checkout. (Asynchronous)
@@ -39,18 +40,17 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
      * Initializes the payment handler with required services.
      *
      * @param FlizpayApiService $apiService Handles communication with the FLIZpay API
-     * @param OrderTransactionStateHandler $transactionStateHandler Manages payment state transitions (open, in_progress, paid, failed)
      * @param LoggerInterface $logger PSR-3 logger for debugging and error tracking
      * @param SystemConfigService $systemConfigService Provides access to plugin configuration (API key, webhook status)
      * @param EntityRepository $orderTransactionRepository Repository for fetching order transaction entities with associations
      */
     public function __construct(
         private readonly FlizpayApiService $apiService,
-        private readonly OrderTransactionStateHandler $transactionStateHandler,
         private readonly LoggerInterface $logger,
         private readonly SystemConfigService $systemConfigService,
         private readonly EntityRepository $orderTransactionRepository,
         private readonly FlizpaySentryReporter $sentryReporter,
+        private readonly LockFactory $lockFactory,
     ) {}
 
     public function supports(
@@ -77,122 +77,105 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
         ?Struct $validateStruct,
     ): ?RedirectResponse {
         $transactionId = $transaction->getOrderTransactionId();
+        [, $order] = $this->fetchOrderTransaction($transactionId, $context);
+        $lock = $this->lockFactory->createLock("flizpay-order-" . $order->getId(), 120);
+        $lock->acquire(true);
 
         try {
-            // Fetch order and transaction from repository
-            [$orderTransaction, $order] = $this->fetchOrderTransaction(
-                $transactionId,
-                $context,
-            );
+            [$orderTransaction, $order] = $this->fetchOrderTransaction($transactionId, $context);
+            if (!$this->systemConfigService->getBool("FlizpayForShopware.config.webhookAlive")
+                || !$this->systemConfigService->getString("FlizpayForShopware.config.apiKey")) {
+                throw PaymentException::asyncProcessInterrupted($transactionId, "FLIZpay is not configured.");
+            }
+            if ($order->getStateMachineState()?->getTechnicalName() === "cancelled") {
+                throw PaymentException::asyncProcessInterrupted($transactionId, "The order is cancelled.");
+            }
+            foreach ($order->getTransactions() ?? [] as $otherTransaction) {
+                if ($otherTransaction->getStateMachineState()?->getTechnicalName() === "paid") {
+                    return new RedirectResponse($transaction->getReturnUrl());
+                }
+                if ($otherTransaction->getId() !== $transactionId) {
+                    $otherPayment = $otherTransaction->getCustomFields()["flizpay_payment"] ?? null;
+                    if ($otherPayment) {
+                        $status = isset($otherPayment["reference"])
+                            ? $this->apiService->fetch_transaction($otherPayment["reference"])["status"] ?? null
+                            : null;
+                        if (!in_array($status, ["failed", "canceled"], true)) {
+                            throw PaymentException::asyncProcessInterrupted($transactionId, "Another FLIZpay payment for this order is still pending.");
+                        }
+                    }
+                }
+            }
 
-            // Safety fallback validation (primary validation is in FlizpayCartValidator)
-            $webhookAlive = $this->systemConfigService->getBool(
-                "FlizpayForShopware.config.webhookAlive",
-            );
+            $payment = $orderTransaction->getCustomFields()["flizpay_payment"] ?? null;
+            if (!empty($payment["reference"])) {
+                $status = $this->apiService->fetch_transaction($payment["reference"])["status"] ?? null;
+                if ($status === "completed") {
+                    return new RedirectResponse($transaction->getReturnUrl());
+                }
+                if (in_array($status, ["failed", "canceled"], true)) {
+                    $payment = null;
+                } elseif (!in_array($status, ["pending", "processing"], true)) {
+                    throw new \RuntimeException("Could not verify the existing FLIZpay payment.");
+                }
+            }
+            $payment ??= ["id" => Uuid::randomHex()];
+            $payment["returnUrl"] = $transaction->getReturnUrl();
+            $this->savePayment($orderTransaction, $payment, $context);
 
-            $apiKey = $this->systemConfigService->getString(
-                "FlizpayForShopware.config.apiKey",
-            );
-
-            if (!$webhookAlive || !$apiKey) {
-                throw PaymentException::asyncProcessInterrupted(
+            if (empty($payment["redirectUrl"])) {
+                $created = $this->apiService->create_transaction(
+                    $order,
+                    "plugin",
+                    $this->apiService->get_return_url($transactionId, $payment["id"]),
                     $transactionId,
-                    "FLIZpay payment method not configured. Please complete the setup in admin settings.",
+                    $payment["id"],
                 );
+                if (empty($created["redirectUrl"]) || empty($created["reference"])) {
+                    throw new \RuntimeException("Failed to create FLIZpay transaction.");
+                }
+                $payment["redirectUrl"] = $created["redirectUrl"];
+                $payment["reference"] = $created["reference"];
+                $this->savePayment($orderTransaction, $payment, $context);
             }
 
-            $this->logger->info("FLIZpay payment initiated", [
-                "orderId" => $order->getId(),
-                "transactionId" => $transactionId,
-            ]);
-
-            // Returns Shopware order finalized url
-            // In case of `paid` order status -> order completed page
-            // When order still having `open` status -> /account/order page,
-            // where user can re-initiate payment transaction
-            $returnUrl = $transaction->getReturnUrl();
-
-            // Create FLIZpay transaction
-            $redirectUrl = $this->apiService->create_transaction(
-                $order,
-                "plugin",
-                $returnUrl,
-            );
-
-            if (!$redirectUrl) {
-                throw new \RuntimeException(
-                    "Failed to create FLIZpay transaction",
-                );
-            }
-
-            return new RedirectResponse($redirectUrl);
-        } catch (\Throwable $e) {
-            $this->logger->error("FLIZpay payment failed", [
-                "error" => $e->getMessage(),
-                "transactionId" => $transactionId,
-            ]);
-
-            $this->sentryReporter->report($e, [
-                "transactionId" => $transactionId,
-            ]);
-
-            $this->transactionStateHandler->fail($transactionId, $context);
-
-            throw $e;
+            return new RedirectResponse($payment["redirectUrl"]);
+        } catch (\Throwable $exception) {
+            $this->logger->error("FLIZpay payment failed", ["error" => $exception->getMessage()]);
+            $this->sentryReporter->report($exception, ["transactionId" => $transactionId]);
+            throw $exception;
+        } finally {
+            $lock->release();
         }
     }
 
-    /**
-     * This method will be called after redirect from the external payment provider.
-     *
-     * Checks if the payment was completed (webhook would have set status to 'paid').
-     * If payment is still in 'open' state, the customer either:
-     * - Clicked the cancel button on FLIZpay checkout page
-     * - The webhook hasn't arrived yet
-     *
-     * We throw an exception to redirect the customer to the order edit page
-     * where they can retry payment. The transaction stays in 'open' state
-     * to allow retry.
-     */
     public function finalize(
         Request $request,
         PaymentTransactionStruct $transaction,
         Context $context,
     ): void {
-        $transactionId = $transaction->getOrderTransactionId();
-
-        [$orderTransaction, $order] = $this->fetchOrderTransaction(
-            $transactionId,
-            $context,
-        );
-
-        $currentState = $orderTransaction
-            ->getStateMachineState()
-            ?->getTechnicalName();
-
-        $this->logger->info("Customer returned from FLIZpay", [
-            "transactionId" => $transactionId,
-            "currentState" => $currentState,
-        ]);
-
-        // Check if webhook already confirmed the payment
-        if ($currentState === "paid") {
-            $this->logger->info("FLIZpay payment confirmed by webhook", [
-                "transactionId" => $transactionId,
-            ]);
-            return;
+        [$orderTransaction] = $this->fetchOrderTransaction($transaction->getOrderTransactionId(), $context);
+        $state = $orderTransaction->getStateMachineState()?->getTechnicalName();
+        $payment = $orderTransaction->getCustomFields()["flizpay_payment"] ?? null;
+        $status = null;
+        if ($state !== "paid" && !empty($payment["reference"])) {
+            try {
+                $status = $this->apiService->fetch_transaction($payment["reference"])["status"] ?? null;
+            } catch (\Throwable $exception) {
+                $this->sentryReporter->report($exception, ["transactionId" => $transaction->getOrderTransactionId()]);
+            }
         }
+        if (in_array($state, ["failed", "cancelled"], true) || in_array($status, ["failed", "canceled"], true)) {
+            throw PaymentException::asyncFinalizeInterrupted($transaction->getOrderTransactionId(), "Payment was not completed. Please try again.");
+        }
+    }
 
-        // Payment not completed - customer clicked cancel or webhook hasn't arrived
-        $this->logger->info("FLIZpay payment not completed", [
-            "transactionId" => $transactionId,
-            "state" => $currentState,
-        ]);
-
-        throw PaymentException::asyncFinalizeInterrupted(
-            $transactionId,
-            "Payment was not completed. Please try again.",
-        );
+    private function savePayment(OrderTransactionEntity $transaction, array $payment, Context $context): void
+    {
+        $this->orderTransactionRepository->update([[
+            "id" => $transaction->getId(),
+            "customFields" => array_merge($transaction->getCustomFields() ?? [], ["flizpay_payment" => $payment]),
+        ]], $context);
     }
 
     /**
@@ -208,6 +191,8 @@ class FlizpayPaymentHandler extends AbstractPaymentHandler
         $criteria->addAssociation("order");
         $criteria->addAssociation("order.currency");
         $criteria->addAssociation("order.lineItems");
+        $criteria->addAssociation("order.stateMachineState");
+        $criteria->addAssociation("order.transactions.stateMachineState");
         $criteria->addAssociation("order.orderCustomer");
         $criteria->addAssociation("stateMachineState");
 

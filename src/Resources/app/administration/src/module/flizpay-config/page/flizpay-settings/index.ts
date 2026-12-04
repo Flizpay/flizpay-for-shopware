@@ -39,6 +39,8 @@ const FLIZ_CONFIG = {
   API_KEY: "FlizpayForShopware.config.apiKey",
   WEBHOOK_URL: "FlizpayForShopware.config.webhookUrl",
   WEBHOOK_ALIVE: "FlizpayForShopware.config.webhookAlive",
+  ENABLE_WIDGETS: "FlizpayForShopware.config.enableWidgets",
+  ENABLE_ERROR_REPORTING: "FlizpayForShopware.config.enableErrorReporting",
   ENABLE_LOGGING: "FlizpayForShopware.config.enableLogging",
   SHOW_HEADLINE: "FlizpayForShopware.config.showHeadline",
   SHOW_LOGO: "FlizpayForShopware.config.showLogo",
@@ -132,6 +134,8 @@ Component.register("flizpay-settings", {
         webhookUrl: "",
         webhookAlive: false,
         enableLogging: false,
+        enableWidgets: true,
+        enableErrorReporting: true,
         showHeadline: true,
         showLogo: true,
         showDescription: true,
@@ -236,6 +240,8 @@ Component.register("flizpay-settings", {
           (values[FLIZ_CONFIG.WEBHOOK_ALIVE] as boolean) || false;
         this.config.enableLogging =
           (values[FLIZ_CONFIG.ENABLE_LOGGING] as boolean) || false;
+        this.config.enableWidgets = (values[FLIZ_CONFIG.ENABLE_WIDGETS] as boolean) ?? true;
+        this.config.enableErrorReporting = (values[FLIZ_CONFIG.ENABLE_ERROR_REPORTING] as boolean) ?? true;
         this.config.showHeadline =
           (values[FLIZ_CONFIG.SHOW_HEADLINE] as boolean) ?? true;
         this.config.showLogo =
@@ -331,7 +337,10 @@ Component.register("flizpay-settings", {
         // Step 1: Save basic config first
         await this.systemConfigApiService.saveValues(
           {
-            [FLIZ_CONFIG.API_KEY]: this.config.apiKey,
+            [FLIZ_CONFIG.ENABLE_WIDGETS]: this.config.enableWidgets,
+            ...(this.currentSalesChannelId ? {} : {
+              [FLIZ_CONFIG.ENABLE_ERROR_REPORTING]: this.config.enableErrorReporting,
+            }),
             [FLIZ_CONFIG.ENABLE_LOGGING]: this.config.enableLogging,
             [FLIZ_CONFIG.SHOW_HEADLINE]: this.config.showHeadline,
             [FLIZ_CONFIG.SHOW_LOGO]: this.config.showLogo,
@@ -344,14 +353,18 @@ Component.register("flizpay-settings", {
           this.currentSalesChannelId,
         );
 
+        // Step 2: Automatically test gateway connection (like WordPress)
+        if (!this.currentSalesChannelId) {
+          await this.testGatewayConnection();
+        } else {
+          this.connectionState = this.config.webhookAlive ? ConnectionState.ESTABLISHED : ConnectionState.IDLE;
+        }
+
+        this.initialApiKey = this.config.apiKey;
         this.createNotificationSuccess({
           message: this.$tc("flizpay-config.notifications.saveSuccess"),
         });
 
-        // Step 2: Automatically test gateway connection (like WordPress)
-        await this.testGatewayConnection();
-
-        this.initialApiKey = this.config.apiKey;
       } catch (error) {
         this.createNotificationError({
           message: this.$tc("flizpay-config.errors.saveFailed"),
@@ -380,16 +393,17 @@ Component.register("flizpay-settings", {
             }
           }
 
-          // Start polling for webhook verification
-          this.startWebhookPolling();
+          if (this.config.webhookAlive) {
+            this.connectionState = ConnectionState.ESTABLISHED;
+          } else {
+            this.startWebhookPolling();
+          }
         } else {
-          this.connectionState = ConnectionState.ERROR;
-          this.createNotificationError({
-            message: this.$tc("flizpay-config.connection.failed"),
-          });
+          throw new Error(response.message);
         }
       } catch (error: unknown) {
         this.connectionState = ConnectionState.ERROR;
+        throw error;
       }
     },
 

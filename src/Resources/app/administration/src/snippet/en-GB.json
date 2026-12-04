@@ -29,12 +29,16 @@
       "title": "API Configuration",
       "apiKeyLabel": "API Key",
       "apiKeyPlaceholder": "Enter your FLIZpay API key...",
-      "apiKeyHelpText": "Your FLIZpay API key for authentication. Get this from your FLIZpay merchant dashboard."
+      "apiKeyHelpText": "Your FLIZpay API key for authentication. Get this from your FLIZpay merchant dashboard. Configure under All sales channels."
     },
     "options": {
       "title": "Payment Options",
       "enableLoggingLabel": "Enable Debug Logging",
-      "enableLoggingHelpText": "Enable detailed logging for troubleshooting (disable in production)."
+      "enableLoggingHelpText": "Enable detailed logging for troubleshooting (disable in production).",
+      "enableWidgetsLabel": "Load FLIZpay widgets",
+      "enableWidgetsHelpText": "Loads the hosted FLIZpay script in the storefront, including checkout. Disable to use the plain payment label.",
+      "enableErrorReportingLabel": "Send error reports to FLIZpay",
+      "enableErrorReportingHelpText": "Sends technical error details to Sentry. Applies to all sales channels."
     },
     "actions": {
       "save": "Save"

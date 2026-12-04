@@ -28,12 +28,7 @@ class FlizpayApiService
         return $response["webhookKey"] ?? null;
     }
 
-    /**
-     * Register webhook URL with FLIZpay backend.
-     *
-     * @return array{webhookUrl: string, businessId: string|null}|null
-     */
-    public function generate_webhook_url(): ?array
+    public function get_webhook_url(): string
     {
         // Generate absolute URL with HTTPS
         $webhookUrl = $this->router->generate(
@@ -54,7 +49,12 @@ class FlizpayApiService
             $webhookUrl = rtrim($customBaseUrl, "/") . $path;
         }
 
-        // Register webhook URL with Flizpay backend
+        return $webhookUrl;
+    }
+
+    public function generate_webhook_url(): ?array
+    {
+        $webhookUrl = $this->get_webhook_url();
         $response = $this->client->dispatch(
             "edit_business",
             ["webhookUrl" => $webhookUrl],
@@ -82,18 +82,13 @@ class FlizpayApiService
         return !empty($response["publicId"]) ? (string) $response["publicId"] : null;
     }
 
-    /**
-     * Create a FLIZpay transaction and return the redirect URL.
-     *
-     * @param OrderEntity $order The order to create a transaction for
-     * @param string $source The source of the transaction (e.g., "plugin")
-     * @param string|null $returnUrl Shopware's finalize URL
-     */
     public function create_transaction(
         OrderEntity $order,
         string $source,
-        ?string $returnUrl = null,
-    ): ?string {
+        string $returnUrl,
+        string $transactionId,
+        string $attemptId,
+    ): ?array {
         $orderCustomer = $order->getOrderCustomer();
 
         if (!$orderCustomer) {
@@ -115,37 +110,31 @@ class FlizpayApiService
             "amount" => $order->getAmountTotal(),
             "currency" => $currency->getIsoCode(),
             "externalId" => $order->getId(),
-            "successUrl" => $returnUrl ?? $this->get_success_url($order),
-            "failureUrl" => $returnUrl ?? $this->get_failure_url($order),
+            "successUrl" => $returnUrl,
+            "failureUrl" => $returnUrl,
             "customer" => $customer,
             "source" => $source,
+            "metadata" => [
+                "shopwareTransactionId" => $transactionId,
+                "shopwarePaymentAttemptId" => $attemptId,
+            ],
         ];
 
-        $response = $this->client->dispatch("create_transaction", $body, false);
-
-        return $response["redirectUrl"] ?? null;
+        return $this->client->dispatch("create_transaction", $body, false, [
+            "Idempotency-Key" => $attemptId,
+        ]);
     }
 
-    private function get_success_url(OrderEntity $order): string
+    public function fetch_transaction(string $reference): ?array
     {
-        // Generate URL to order confirmation page
-        return $this->router->generate(
-            "frontend.checkout.finish.page",
-            [
-                "orderId" => $order->getId(),
-                "deepLinkCode" => $order->getDeepLinkCode(),
-            ],
-            UrlGeneratorInterface::ABSOLUTE_URL,
-        );
+        return $this->client->dispatch("fetch_transaction", ["reference" => $reference], false);
     }
 
-    private function get_failure_url(OrderEntity $order): string
+    public function get_return_url(string $transactionId, string $attemptId): string
     {
-        // Generate URL to checkout page or error page
-        return $this->router->generate(
-            "frontend.checkout.cart.page",
-            [],
-            UrlGeneratorInterface::ABSOLUTE_URL,
-        );
+        return $this->router->generate("frontend.flizpay.return", [
+            "transactionId" => $transactionId,
+            "attemptId" => $attemptId,
+        ], UrlGeneratorInterface::ABSOLUTE_URL);
     }
 }

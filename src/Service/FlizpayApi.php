@@ -18,7 +18,6 @@ class FlizpayApi
 {
     private const API_BASE_URL = "https://api.flizpay.de";
 
-    private ?string $api_key = null;
     private array $routes;
     private Client $httpClient;
     private LoggerInterface $logger;
@@ -61,20 +60,14 @@ class FlizpayApi
      */
     private function getApiKey(): string
     {
-        if ($this->api_key === null) {
-            $this->api_key = $this->systemConfigService->get(
-                "FlizpayForShopware.config.apiKey",
-                $this->salesChannelId,
-            );
+        $apiKey = $this->systemConfigService->getString(
+            "FlizpayForShopware.config.apiKey",
+            $this->salesChannelId,
+        );
+        if ($apiKey === "") {
+            throw new \RuntimeException("Flizpay API key not configured.");
         }
-
-        if (empty($this->api_key)) {
-            throw new \RuntimeException(
-                "Flizpay API key not configured. Please configure it in the plugin settings.",
-            );
-        }
-
-        return $this->api_key;
+        return $apiKey;
     }
 
     /**
@@ -138,6 +131,13 @@ class FlizpayApi
                     ],
                 ];
             },
+            "fetch_transaction" => function (?array $body): array {
+                return [
+                    "path" => "/transactions/" . rawurlencode($body["reference"]) . "/status",
+                    "method" => "get",
+                    "options" => ["headers" => ["x-api-key" => $this->getApiKey()]],
+                ];
+            },
             "fetch_public_id" => function (?array $body): array {
                 return [
                     "path" => "/business/public-id",
@@ -178,6 +178,7 @@ class FlizpayApi
         string $route,
         ?array $request_body = null,
         bool $api_mode = true,
+        array $headers = [],
     ): ?array {
         $handler = $this->routes[$route];
 
@@ -186,6 +187,7 @@ class FlizpayApi
         }
 
         $route_data = $handler($request_body);
+        $route_data["options"]["headers"] = array_merge($route_data["options"]["headers"], $headers);
 
         try {
             $response = $this->httpClient->request(

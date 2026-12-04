@@ -72,6 +72,10 @@ class FlizpaySentryReporter
 
     private function shouldReport(): bool
     {
+        if ($this->configService->get("FlizpayForShopware.config.enableErrorReporting") === false) {
+            return false;
+        }
+
         // Kill switch: only report if merchant has configured the plugin
         $apiKey = $this->configService->get("FlizpayForShopware.config.apiKey");
         if (empty($apiKey)) {
@@ -109,7 +113,7 @@ class FlizpaySentryReporter
                 "values" => [
                     [
                         "type" => get_class($exception),
-                        "value" => $exception->getMessage(),
+                        "value" => "FLIZpay plugin error",
                         "stacktrace" => [
                             "frames" => $this->buildFrames($exception),
                         ],
@@ -123,7 +127,7 @@ class FlizpaySentryReporter
                 "businessId" => $businessId,
             ],
             "request" => $this->buildRequest(),
-            "extra" => $context,
+            "extra" => array_intersect_key($context, array_flip(["step", "method", "orderId", "transactionId"])),
             "server_name" => "shopware-plugin",
         ];
     }
@@ -134,22 +138,6 @@ class FlizpaySentryReporter
 
         if (!empty($_SERVER["REQUEST_METHOD"])) {
             $request["method"] = $_SERVER["REQUEST_METHOD"];
-        }
-
-        if (!empty($_SERVER["REQUEST_URI"])) {
-            $scheme =
-                !empty($_SERVER["HTTPS"]) && $_SERVER["HTTPS"] !== "off"
-                    ? "https"
-                    : "http";
-            $host =
-                $_SERVER["HTTP_HOST"] ?? ($_SERVER["SERVER_NAME"] ?? "unknown");
-            $request["url"] = $scheme . "://" . $host . $_SERVER["REQUEST_URI"];
-        }
-
-        if (!empty($_SERVER["QUERY_STRING"])) {
-            $queryData = [];
-            parse_str($_SERVER["QUERY_STRING"], $queryData);
-            $request["query_string"] = $queryData;
         }
 
         return $request;

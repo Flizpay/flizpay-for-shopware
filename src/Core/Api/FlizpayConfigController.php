@@ -59,7 +59,6 @@ class FlizpayConfigController extends AbstractController
 
     /**
      * Configure payment gateway - called when admin saves settings
-     * Follows WooCommerce plugin flow: generate_webhook_url -> get_webhook_key -> fetch_public_id
      */
     #[
         Route(
@@ -73,236 +72,71 @@ class FlizpayConfigController extends AbstractController
         Request $request,
         Context $context,
     ): JsonResponse {
-        $this->logger->info("=== START: configurePaymentGateway ===");
+        $data = json_decode($request->getContent(), true);
+        $apiKey = $data["apiKey"] ?? "";
+        if (!is_string($apiKey) || $apiKey === "" || !empty($data["salesChannelId"])) {
+            return new JsonResponse([
+                "success" => false,
+                "message" => "Configure the API key under All sales channels.",
+            ], 400);
+        }
+
+        $prefix = "FlizpayForShopware.config.";
+        $previousApiKey = $this->systemConfigService->getString($prefix . "apiKey");
+        $webhookKey = $this->systemConfigService->getString($prefix . "webhookKey");
+        $previousWebhookKey = $webhookKey;
+        $webhookUrl = $this->flizpayApiService->get_webhook_url();
+        $unchanged = $apiKey === $previousApiKey
+            && $webhookKey !== ""
+            && $webhookUrl === $this->systemConfigService->getString($prefix . "webhookUrl");
+        $webhookAlive = $unchanged && $this->systemConfigService->getBool($prefix . "webhookAlive");
 
         try {
-            $data = json_decode($request->getContent(), true);
-            $apiKey = $data["apiKey"] ?? null;
-            $salesChannelId = $data["salesChannelId"] ?? null;
-
-            $this->logger->info("Received configuration request", [
-                "hasApiKey" => !empty($apiKey),
-                "apiKeyLength" => strlen($apiKey ?? ""),
-                "salesChannelId" => $salesChannelId,
-            ]);
-
-            if (empty($apiKey)) {
-                $this->logger->error("API key is missing from request");
-                return new JsonResponse(
-                    [
-                        "success" => false,
-                        "message" => "API key is required",
-                    ],
-                    400,
-                );
-            }
-
-            // Temporarily save API key for API calls
-            $this->logger->info("Saving API key to config");
-            $this->systemConfigService->set(
-                "FlizpayForShopware.config.apiKey",
-                $apiKey,
-                $salesChannelId,
-            );
-
-            // Reset webhook status - safety measure like WordPress
-            $this->logger->info("Resetting webhookAlive to false");
-            $this->systemConfigService->set(
-                "FlizpayForShopware.config.webhookAlive",
-                false,
-                $salesChannelId,
-            );
-
-            try {
-                $this->logger->debug(
-                    "Calling flizpayApiService->generate_webhook_url()",
-                );
-                $webhookResult = $this->flizpayApiService->generate_webhook_url();
-                $this->logger->debug("generate_webhook_url() returned", [
-                    "webhookResult" => $webhookResult,
-                    "isEmpty" => empty($webhookResult),
-                ]);
-
-                if (empty($webhookResult)) {
-                    throw new \RuntimeException(
-                        "Failed to register webhook URL with Flizpay",
-                    );
+            if (!$webhookAlive) {
+                $this->systemConfigService->set($prefix . "apiKey", $apiKey);
+                $this->systemConfigService->set($prefix . "webhookAlive", false);
+                if ($apiKey !== $previousApiKey || $webhookKey === "") {
+                    $webhookKey = $this->flizpayApiService->get_webhook_key();
+                    if (!$webhookKey) {
+                        throw new \RuntimeException("Failed to retrieve the webhook key.");
+                    }
+                    $this->systemConfigService->set($prefix . "webhookKey", $webhookKey);
                 }
 
-                $webhookUrl = $webhookResult["webhookUrl"];
-                $businessId = $webhookResult["businessId"] ?? null;
-
-                $this->logger->info("Saving webhook URL to config", [
-                    "webhookUrl" => $webhookUrl,
-                ]);
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.webhookUrl",
-                    $webhookUrl,
-                    $salesChannelId,
-                );
-
-                if ($businessId) {
-                    $this->systemConfigService->set(
-                        "FlizpayForShopware.config.businessId",
-                        $businessId,
-                        $salesChannelId,
-                    );
+                $result = $this->flizpayApiService->generate_webhook_url();
+                if (!$result) {
+                    throw new \RuntimeException("Failed to register the webhook URL.");
                 }
-            } catch (\Exception $e) {
-                $this->logger->error("Failed to register webhook URL", [
-                    "error" => $e->getMessage(),
-                    "trace" => $e->getTraceAsString(),
-                ]);
-
-                $this->sentryReporter->report($e, [
-                    "step" => "generate_webhook_url",
-                ]);
-
-                // Clear API key on failure
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.apiKey",
-                    "",
-                    $salesChannelId,
-                );
-
-                // Also reset webhook status to prevent invalid state
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.webhookAlive",
-                    false,
-                    $salesChannelId,
-                );
-
-                return new JsonResponse(
-                    [
-                        "success" => false,
-                        "message" =>
-                            "Failed to register webhook URL with Flizpay. Please check your API key.",
-                        "error" => $e->getMessage(),
-                    ],
-                    401,
-                );
-            }
-
-            try {
-                $this->logger->debug(
-                    "Calling flizpayApiService->get_webhook_key()",
-                );
-                $webhookKey = $this->flizpayApiService->get_webhook_key();
-                $this->logger->debug("get_webhook_key() returned", [
-                    "hasWebhookKey" => !empty($webhookKey),
-                    "webhookKeyLength" => strlen($webhookKey ?? ""),
-                ]);
-
-                if (empty($webhookKey)) {
-                    throw new \RuntimeException(
-                        "Failed to retrieve webhook key from Flizpay",
-                    );
+                $this->systemConfigService->set($prefix . "webhookUrl", $result["webhookUrl"]);
+                if (!empty($result["businessId"])) {
+                    $this->systemConfigService->set($prefix . "businessId", $result["businessId"]);
                 }
-
-                $this->logger->info("Saving webhook key to config");
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.webhookKey",
-                    $webhookKey,
-                    $salesChannelId,
-                );
-            } catch (\Exception $e) {
-                $this->logger->error("Failed to get webhook key", [
-                    "error" => $e->getMessage(),
-                    "trace" => $e->getTraceAsString(),
-                ]);
-
-                $this->sentryReporter->report($e, [
-                    "step" => "get_webhook_key",
-                ]);
-
-                // Clear API key on failure
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.apiKey",
-                    "",
-                    $salesChannelId,
-                );
-
-                // Also reset webhook status to prevent invalid state
-                $this->systemConfigService->set(
-                    "FlizpayForShopware.config.webhookAlive",
-                    false,
-                    $salesChannelId,
-                );
-
-                return new JsonResponse(
-                    [
-                        "success" => false,
-                        "message" =>
-                            "Failed to authenticate with Flizpay API. Please check your API key.",
-                        "error" => $e->getMessage(),
-                    ],
-                    401,
-                );
+                if ($apiKey !== $previousApiKey) {
+                    $this->systemConfigService->set($prefix . "publicId", "");
+                }
             }
-
-            // Step 3: Public id for on-site messaging (non-critical). A new key gets a fresh id.
-            $this->systemConfigService->set("FlizpayForShopware.config.publicId", "", $salesChannelId);
-            $publicId = $this->widgetService->ensurePublicId($salesChannelId);
-
-            $this->logger->info("=== SUCCESS: All steps completed ===", [
-                "webhookUrl" => $webhookUrl,
-                "webhookAlive" => false,
-                "requiresWebhookTest" => true,
-            ]);
 
             return new JsonResponse([
                 "success" => true,
-                "message" =>
-                    "Connection successful. Waiting for webhook verification...",
                 "data" => [
                     "webhookUrl" => $webhookUrl,
-                    "webhookAlive" => false, // Will be set to true by test webhook
-                    "requiresWebhookTest" => true,
-                    "publicId" => $publicId,
+                    "webhookAlive" => $webhookAlive,
+                    "requiresWebhookTest" => !$webhookAlive,
+                    "publicId" => $this->widgetService->ensurePublicId(null),
                 ],
             ]);
-        } catch (\Exception $e) {
-            $this->logger->error(
-                "=== FATAL ERROR: Unexpected error in configurePaymentGateway ===",
-                [
-                    "error" => $e->getMessage(),
-                    "errorClass" => get_class($e),
-                    "file" => $e->getFile(),
-                    "line" => $e->getLine(),
-                    "trace" => $e->getTraceAsString(),
-                ],
-            );
+        } catch (\Throwable $exception) {
+            $this->systemConfigService->set($prefix . "apiKey", $previousApiKey);
+            if ($apiKey !== $previousApiKey) {
+                $this->systemConfigService->set($prefix . "webhookKey", $previousWebhookKey);
+            }
+            $this->logger->error("FLIZpay configuration failed", ["error" => $exception->getMessage()]);
+            $this->sentryReporter->report($exception, ["step" => "configurePaymentGateway"]);
 
-            $this->sentryReporter->report(
-                $e,
-                [
-                    "step" => "configurePaymentGateway",
-                ],
-                "fatal",
-            );
-
-            // Clear API key on unexpected failure
-            $this->systemConfigService->set(
-                "FlizpayForShopware.config.apiKey",
-                "",
-                $salesChannelId ?? null,
-            );
-
-            // Also reset webhook status to prevent invalid state
-            $this->systemConfigService->set(
-                "FlizpayForShopware.config.webhookAlive",
-                false,
-                $salesChannelId ?? null,
-            );
-
-            return new JsonResponse(
-                [
-                    "success" => false,
-                    "message" => "An unexpected error occurred",
-                    "error" => $e->getMessage(),
-                ],
-                500,
-            );
+            return new JsonResponse([
+                "success" => false,
+                "message" => "Connection failed. The previously saved API key has been kept.",
+            ], 502);
         }
     }
 }

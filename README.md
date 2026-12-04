@@ -160,9 +160,15 @@ Configure in plugin settings:
 
 ### Saving Settings or Changing Domains
 
-In plugin 1.1.0, saving settings reruns webhook configuration. For an active Shopware integration, the backend can reject the webhook-key request. The plugin then clears its stored API key and resets the webhook status, which can interrupt payments even when the API key was unchanged.
+Saving an unchanged connection keeps its API key, webhook key, and verified status. If setup fails, the previously saved API key is retained.
 
-Do not rely on pressing **Save** after a domain change to restore the connection. Contact FLIZpay support to coordinate domain or configuration changes for an active integration. Verify the registered webhook URL, API key, and webhook status before accepting payments again.
+After changing the domain, open the administration on the new domain, save the plugin settings under **All sales channels**, and wait for webhook verification before accepting payments. The existing webhook key is reused. Copies must use a separate FLIZpay store/API key; sharing a live key can still change the live store's webhook address or active status.
+
+### Privacy Controls
+
+In **Payment Options**, disable **Load FLIZpay widgets** to stop loading the hosted storefront script, including at checkout. Payments still work with a plain payment label. The script no longer bypasses cookie managers; configure your consent manager to block `app.flizpay.de/web-components/v1/flizpay.js` until consent if required by your setup.
+
+Disable **Send error reports to FLIZpay** under **All sales channels** to stop Sentry reports. Reports omit request URLs, query parameters, and raw exception messages. They retain exception type, stack frames, software versions, business ID, and relevant order/payment IDs. Debug logging is a separate local setting.
 
 ### API Connection Issues
 
@@ -194,3 +200,9 @@ This plugin is licensed under the MIT License. See the [LICENSE](LICENSE) file f
 ## Changelog
 
 See [CHANGELOG.md](CHANGELOG.md) for version history and updates.
+
+## Regression Tests
+
+Install development dependencies with `composer install`, then run `vendor/bin/phpunit`. To run against an installed Shopware runtime, set `SHOPWARE_ROOT` to that installation's directory.
+
+The visual suite in `tests/visual` uses an isolated, configured Shopware 6.7 instance. Set `SHOPWARE_URL`, `SHOPWARE_ADMIN_USER`, and `SHOPWARE_ADMIN_PASSWORD` as needed (defaults match a local Dockware shop on port 18082). It changes widget/reporting settings and requires an already verified test connection and a cached public ID. Run `npm ci` and `npx playwright test` from that directory. The hosted widget script is blocked during these controls tests.

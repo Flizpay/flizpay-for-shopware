@@ -165,6 +165,9 @@ class FlizpayWidgetService
     /** The public id both components need, or null when this sales channel has nothing to show. */
     private function resolvePublicId(?string $salesChannelId): ?string
     {
+        if (!$this->settingEnabled("enableWidgets", $salesChannelId)) {
+            return null;
+        }
         if (
             $this->systemConfig->getString(
                 self::CONFIG_PREFIX . "apiKey",

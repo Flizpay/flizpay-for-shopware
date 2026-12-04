@@ -15,6 +15,8 @@ export interface FlizpayConfig {
   webhookUrl: string;
   webhookAlive: boolean;
   enableLogging: boolean;
+  enableWidgets: boolean;
+  enableErrorReporting: boolean;
   /** Switches the <fliz-checkout> title surface on. */
   showHeadline: boolean;
   showLogo: boolean;

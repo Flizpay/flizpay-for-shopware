@@ -29,12 +29,16 @@
       "title": "API-Konfiguration",
       "apiKeyLabel": "API-Schlüssel",
       "apiKeyPlaceholder": "Gib deinen FLIZpay API-Schlüssel ein...",
-      "apiKeyHelpText": "Dein FLIZpay API-Schlüssel zur Authentifizierung. Erhalte diesen in deinem FLIZpay-Händler-Dashboard."
+      "apiKeyHelpText": "Dein FLIZpay API-Schlüssel zur Authentifizierung. Erhalte diesen in deinem FLIZpay-Händler-Dashboard. Unter Alle Verkaufskanäle konfigurieren."
     },
     "options": {
       "title": "Zahlungsoptionen",
       "enableLoggingLabel": "Debug-Protokollierung aktivieren",
-      "enableLoggingHelpText": "Aktiviere detaillierte Protokollierung zur Fehlerbehebung (in Produktion deaktivieren)."
+      "enableLoggingHelpText": "Aktiviere detaillierte Protokollierung zur Fehlerbehebung (in Produktion deaktivieren).",
+      "enableWidgetsLabel": "FLIZpay-Widgets laden",
+      "enableWidgetsHelpText": "Lädt das gehostete FLIZpay-Skript im Shop, einschließlich Checkout. Deaktivieren, um nur die Bezeichnung der Zahlungsart anzuzeigen.",
+      "enableErrorReportingLabel": "Fehlerberichte an FLIZpay senden",
+      "enableErrorReportingHelpText": "Sendet technische Fehlerdetails an Sentry. Gilt für alle Verkaufskanäle."
     },
     "actions": {
       "save": "Speichern"

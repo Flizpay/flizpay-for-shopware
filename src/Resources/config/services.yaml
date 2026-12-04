@@ -32,12 +32,12 @@ services:
         arguments:
             - '@Shopware\Core\System\SystemConfig\SystemConfigService'
             - '@order.repository'
-            - '@order_line_item.repository'
             - '@Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler'
             - '@monolog.logger'
             - '@FLIZpay\FlizpayForShopware\Service\FlizpaySentryReporter'
             - '@translator'
             - '%kernel.shopware_version%'
+            - '@lock.factory'
 
     FLIZpay\FlizpayForShopware\Storefront\Controller\FlizpayWebhookController:
         public: true
@@ -49,13 +49,20 @@ services:
     FLIZpay\FlizpayForShopware\Handler\FlizpayPaymentHandler:
         arguments:
             - '@FLIZpay\FlizpayForShopware\Service\FlizpayApiService'
-            - '@Shopware\Core\Checkout\Order\Aggregate\OrderTransaction\OrderTransactionStateHandler'
             - '@monolog.logger'
             - '@Shopware\Core\System\SystemConfig\SystemConfigService'
             - '@order_transaction.repository'
             - '@FLIZpay\FlizpayForShopware\Service\FlizpaySentryReporter'
+            - '@lock.factory'
         tags:
             - shopware.payment.method
+
+    FLIZpay\FlizpayForShopware\Storefront\Controller\FlizpayReturnController:
+        public: true
+        arguments:
+            - '@order_transaction.repository'
+        calls:
+            - [setContainer, ['@service_container']]
 
     FLIZpay\FlizpayForShopware\Core\Api\FlizpayConfigController:
         public: true

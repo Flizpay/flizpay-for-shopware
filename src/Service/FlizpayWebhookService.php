@@ -9,7 +9,8 @@ use Shopware\Core\Framework\Context;
 use Shopware\Core\Framework\DataAbstractionLayer\EntityRepository;
 use Shopware\Core\Framework\DataAbstractionLayer\Search\Criteria;
 use Shopware\Core\Framework\Uuid\Uuid;
-use Shopware\Core\System\StateMachine\Exception\IllegalTransitionException;
+use FLIZpay\FlizpayForShopware\Handler\FlizpayPaymentHandler;
+use Symfony\Component\Lock\LockFactory;
 use Shopware\Core\System\SystemConfig\SystemConfigService;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
@@ -38,7 +39,6 @@ class FlizpayWebhookService
 
     private SystemConfigService $systemConfig;
     private EntityRepository $orderRepository;
-    private EntityRepository $orderLineItemRepository;
     private OrderTransactionStateHandler $transactionStateHandler;
     private LoggerInterface $logger;
     private FlizpaySentryReporter $sentryReporter;
@@ -50,7 +50,6 @@ class FlizpayWebhookService
      *
      * @param $systemConfig
      * @param $orderRepository
-     * @param $orderLineItemRepository
      * @param $transactionStateHandler
      * @param $logger
      * @param $sentryReporter
@@ -62,16 +61,15 @@ class FlizpayWebhookService
     public function __construct(
         SystemConfigService $systemConfig,
         EntityRepository $orderRepository,
-        EntityRepository $orderLineItemRepository,
         OrderTransactionStateHandler $transactionStateHandler,
         LoggerInterface $logger,
         FlizpaySentryReporter $sentryReporter,
         TranslatorInterface $translator,
         string $shopwareVersion,
+        private readonly LockFactory $lockFactory,
     ) {
         $this->systemConfig = $systemConfig;
         $this->orderRepository = $orderRepository;
-        $this->orderLineItemRepository = $orderLineItemRepository;
         $this->transactionStateHandler = $transactionStateHandler;
         $this->logger = $logger;
         $this->sentryReporter = $sentryReporter;
@@ -268,195 +266,102 @@ class FlizpayWebhookService
         Context $context,
     ): JsonResponse
     {
-        // Log the complete webhook payload for debugging
-        $this->logger->info("Payment webhook received", [
-            "payload" => $data,
-            "hasOriginalAmount" => isset($data["originalAmount"]),
-            "hasAmount" => isset($data["amount"]),
-            "originalAmount" => $data["originalAmount"] ?? "NOT_SET",
-            "amount" => $data["amount"] ?? "NOT_SET",
-        ]);
-
-        if (!isset($data["metadata"]["orderId"]) || !isset($data["status"])) {
-            $this->logger->error("Payment webhook missing required fields", [
-                "hasOrderId" => isset($data["metadata"]["orderId"]),
-                "hasStatus" => isset($data["status"]),
-                "payload" => $data,
-            ]);
-            return new JsonResponse(["error" => "Missing orderId"], 400);
+        $orderId = $data["metadata"]["orderId"] ?? null;
+        if (!is_string($orderId) || !Uuid::isValid($orderId) || !isset($data["status"])) {
+            return new JsonResponse(["error" => "Missing or invalid orderId/status"], 400);
         }
+        $lock = $this->lockFactory->createLock("flizpay-order-" . $orderId, 120);
 
-        $orderId = $data["metadata"]["orderId"];
-        $transactionId = $data["transactionId"] ?? null;
         try {
-            $criteria = new Criteria([$orderId]);
-            $criteria->addAssociation("transactions");
-            $criteria->addAssociation("lineItems");
-            // The discount line is labelled in the language the order was placed in.
-            $criteria->addAssociation("language.locale");
-
-            /** @var OrderEntity|null $order */
-            $order = $this->orderRepository
-                ->search($criteria, $context)
-                ->first();
-
+            $lock->acquire(true);
+            $criteria = (new Criteria([$orderId]))->addAssociations([
+                "transactions.paymentMethod", "transactions.stateMachineState", "lineItems", "language.locale", "currency",
+            ]);
+            $order = $this->orderRepository->search($criteria, $context)->first();
             if (!$order) {
-                $this->logger->error("Order not found", [
-                    "orderId" => $orderId,
-                ]);
                 return new JsonResponse(["error" => "Order not found"], 404);
             }
 
-            $transaction = $order->getTransactions()->first();
-
+            $transactions = $order->getTransactions()->filter(
+                fn($transaction) => $transaction->getPaymentMethod()?->getHandlerIdentifier() === FlizpayPaymentHandler::class,
+            );
+            $transactionId = $data["metadata"]["shopwareTransactionId"] ?? null;
+            $transaction = $transactionId ? $transactions->get($transactionId) : ($transactions->count() === 1 ? $transactions->first() : null);
             if (!$transaction) {
-                $this->logger->error("Transaction not found", [
-                    "orderId" => $orderId,
-                ]);
-                return new JsonResponse(
-                    ["error" => "Transaction not found"],
-                    404,
-                );
+                return new JsonResponse(["error" => "No unambiguous FLIZpay payment"], 409);
+            }
+            $payment = $transaction->getCustomFields()["flizpay_payment"] ?? null;
+            if ($payment && ($data["metadata"]["shopwarePaymentAttemptId"] ?? null) !== $payment["id"]) {
+                return new JsonResponse(["error" => "Payment attempt does not match"], 409);
+            }
+            if (!empty($payment["reference"]) && ($data["reference"] ?? null) !== $payment["reference"]) {
+                return new JsonResponse(["error" => "Payment reference does not match"], 409);
             }
 
-            // Check payment status - only proceed with paid flow for completed payments
+            $state = $transaction->getStateMachineState()?->getTechnicalName();
+            if ($state === "paid") {
+                return new JsonResponse(["success" => true]);
+            }
             $status = $data["status"];
             if ($status !== "completed") {
-                $this->logger->info(
-                    "Payment not completed, marking as failed",
-                    [
-                        "orderId" => $orderId,
-                        "status" => $status,
-                        "transactionId" => $transactionId,
-                    ],
-                );
-
-                try {
-                    $this->transactionStateHandler->fail(
-                        $transaction->getId(),
-                        $context,
-                    );
-                    $this->logger->info("Transaction marked as failed", [
-                        "orderId" => $orderId,
-                        "transactionId" => $transaction->getId(),
-                        "status" => $status,
-                    ]);
-                } catch (IllegalTransitionException $e) {
-                    $this->logger->info(
-                        "Transaction already in target state, skipping state transition",
-                        [
-                            "orderId" => $orderId,
-                            "transactionId" => $transaction->getId(),
-                        ],
-                    );
+                if ($status === "failed" && !in_array($state, ["failed", "cancelled", "refunded", "refunded_partially"], true)) {
+                    $this->transactionStateHandler->fail($transaction->getId(), $context);
+                } elseif ($status === "canceled" && !in_array($state, ["cancelled", "refunded", "refunded_partially"], true)) {
+                    $this->transactionStateHandler->cancel($transaction->getId(), $context);
                 }
-
-                return new JsonResponse(["success" => true], Response::HTTP_OK);
+                return new JsonResponse(["success" => true]);
             }
 
-            // Idempotency guard: if the discount was already applied, this is a duplicate webhook
             $customFields = $order->getCustomFields() ?? [];
-            if (!empty($customFields["flizpay_discount_applied"])) {
-                $this->logger->info(
-                    "Duplicate webhook detected, discount already applied",
-                    [
-                        "orderId" => $orderId,
-                        "previousDiscount" =>
-                            $customFields["flizpay_discount_applied"],
-                    ],
-                );
-                return new JsonResponse(["success" => true], Response::HTTP_OK);
-            }
-
-            // Apply the discount BEFORE marking as paid, because the paid state
-            // transition triggers Shopware's order confirmation email.
-            // The email must include the updated totals with the discount applied.
-            if (isset($data["originalAmount"]) && isset($data["amount"])) {
-                $discount =
-                    (float) $data["originalAmount"] - (float) $data["amount"];
-
-                $this->logger->info("Discount fields present in webhook", [
-                    "orderId" => $orderId,
-                    "originalAmount" => $data["originalAmount"],
-                    "amount" => $data["amount"],
-                    "calculatedDiscount" => $discount,
-                ]);
-
-                if ($discount > 0) {
-                    $this->logger->info("Applying discount to order", [
-                        "orderId" => $orderId,
-                        "discount" => $discount,
-                    ]);
-
-                    $this->applyDiscountToOrder(
-                        $order,
-                        $data,
-                        $discount,
-                        $context,
-                    );
-                } else {
-                    $this->logger->warning("No discount detected", [
-                        "orderId" => $orderId,
-                        "originalAmount" => $data["originalAmount"],
-                        "amount" => $data["amount"],
-                        "discount" => $discount,
-                    ]);
+            if (empty($customFields["flizpay_discount_applied"])) {
+                $originalAmount = $data["originalAmount"] ?? null;
+                $amount = $data["amount"] ?? null;
+                if (!is_numeric($originalAmount) || !is_numeric($amount)
+                    || (float) $amount <= 0 || (float) $amount > (float) $originalAmount
+                    || abs((float) $originalAmount - $transaction->getAmount()->getTotalPrice()) > 0.001
+                    || ($data["currency"] ?? null) !== $order->getCurrency()->getIsoCode()) {
+                    return new JsonResponse(["error" => "Payment amount or currency does not match"], 409);
                 }
-            } else {
-                $this->logger->warning(
-                    "Discount fields missing from webhook payload",
-                    [
-                        "orderId" => $orderId,
-                        "hasOriginalAmount" => isset($data["originalAmount"]),
-                        "hasAmount" => isset($data["amount"]),
-                        "payload" => $data,
-                    ],
-                );
+                $discount = round((float) $originalAmount - (float) $amount, 2);
+                if ($discount > 0) {
+                    $this->applyDiscountToOrder($order, $data, $discount, $transaction->getId(), $context);
+                }
             }
-
-            // Mark as paid AFTER the discount is applied so the confirmation
-            // email (triggered by this state change) reflects the correct total
-            try {
-                $this->transactionStateHandler->paid(
-                    $transaction->getId(),
-                    $context,
-                );
-                $this->logger->info("Transaction marked as paid", [
-                    "orderId" => $orderId,
-                    "transactionId" => $transaction->getId(),
-                    "orderAmountTotal" => $order->getAmountTotal(),
-                ]);
-            } catch (IllegalTransitionException $e) {
-                $this->logger->info(
-                    "Transaction already paid, skipping state transition",
-                    [
-                        "orderId" => $orderId,
-                        "transactionId" => $transaction->getId(),
-                    ],
-                );
+            if (!empty($customFields["flizpay_discount_applied"])
+                && abs($transaction->getAmount()->getTotalPrice() - $order->getAmountTotal()) > 0.001) {
+                if (abs((float) ($data["amount"] ?? 0) - $order->getAmountTotal()) > 0.001
+                    || ($data["currency"] ?? null) !== $order->getCurrency()->getIsoCode()) {
+                    return new JsonResponse(["error" => "Discounted payment amount or currency does not match"], 409);
+                }
+                $this->orderRepository->update([[
+                    "id" => $orderId,
+                    "transactions" => [[
+                        "id" => $transaction->getId(),
+                        "amount" => [
+                            "unitPrice" => $order->getAmountTotal(),
+                            "totalPrice" => $order->getAmountTotal(),
+                            "quantity" => 1,
+                            "calculatedTaxes" => array_values(array_map(fn($tax) => [
+                                "tax" => $tax->getTax(), "taxRate" => $tax->getTaxRate(), "price" => $tax->getPrice(),
+                            ], $order->getPrice()->getCalculatedTaxes()->getElements())),
+                            "taxRules" => array_values(array_map(fn($rule) => [
+                                "taxRate" => $rule->getTaxRate(), "percentage" => $rule->getPercentage(),
+                            ], $order->getPrice()->getTaxRules()->getElements())),
+                        ],
+                    ]],
+                ]], $context);
             }
-
-            $this->logger->info("Payment completed successfully", [
-                "orderId" => $orderId,
-                "transactionId" => $transactionId,
-            ]);
-
-            return new JsonResponse(["success" => true], Response::HTTP_OK);
-        } catch (\Throwable $e) {
-            $this->logger->error("Failed to process payment webhook", [
-                "orderId" => $orderId,
-                "error" => $e->getMessage(),
-                "trace" => $e->getTraceAsString(),
-            ]);
-
-            $this->sentryReporter->report($e, [
-                "orderId" => $orderId,
-            ]);
-
-            return new JsonResponse(
-                ["error" => "Processing failed"],
-                Response::HTTP_INTERNAL_SERVER_ERROR,
-            );
+            if (in_array($state, ["failed", "cancelled"], true)) {
+                $this->transactionStateHandler->reopen($transaction->getId(), $context);
+            }
+            $this->transactionStateHandler->paid($transaction->getId(), $context);
+            return new JsonResponse(["success" => true]);
+        } catch (\Throwable $exception) {
+            $this->logger->error("Failed to process payment webhook", ["orderId" => $orderId, "error" => $exception->getMessage()]);
+            $this->sentryReporter->report($exception, ["orderId" => $orderId]);
+            return new JsonResponse(["error" => "Processing failed"], 500);
+        } finally {
+            $lock->release();
         }
     }
 
@@ -478,6 +383,7 @@ class FlizpayWebhookService
         OrderEntity $order,
         array $data,
         float $discount,
+        string $transactionId,
         Context $context,
     ): void {
         $originalAmount = (float) $data["originalAmount"];
@@ -681,9 +587,6 @@ class FlizpayWebhookService
             ],
         ];
 
-        // Add the credit line item
-        $this->orderLineItemRepository->create([$creditLineItem], $context);
-
         // Update the order's total price
         // The new total is: original total + credit (negative discount)
         $originalNet = $originalPrice->getNetPrice();
@@ -744,13 +647,24 @@ class FlizpayWebhookService
             [
                 "id" => $order->getId(),
                 "price" => $newPriceData,
-                "customFields" => [
+                "lineItems" => [$creditLineItem],
+                "transactions" => [[
+                    "id" => $transactionId,
+                    "amount" => [
+                        "unitPrice" => $newTotal,
+                        "totalPrice" => $newTotal,
+                        "quantity" => 1,
+                        "calculatedTaxes" => $newTaxesData,
+                        "taxRules" => $newPriceData["taxRules"],
+                    ],
+                ]],
+                "customFields" => array_merge($order->getCustomFields() ?? [], [
                     "flizpay_discount_applied" => $discount,
                     "flizpay_discount_percent" => round($discountPercent, 2),
                     "flizpay_discount_currency" => $currency,
                     "flizpay_original_amount" => $originalAmount,
                     "flizpay_credit_line_item_id" => $creditLineItemId,
-                ],
+                ]),
             ],
         ];
 

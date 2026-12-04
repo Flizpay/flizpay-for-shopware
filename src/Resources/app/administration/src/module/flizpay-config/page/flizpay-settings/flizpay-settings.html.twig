@@ -91,7 +91,7 @@
                         :label="$tc('flizpay-config.api.apiKeyLabel')"
                         :placeholder="$tc('flizpay-config.api.apiKeyPlaceholder')"
                         :helpText="$tc('flizpay-config.api.apiKeyHelpText')"
-                        :disabled="isLoading"
+                        :disabled="isLoading || !!currentSalesChannelId"
                     >
                     </mt-password-field>
                     {% endblock %}
@@ -370,9 +370,21 @@
                     columns="1fr"
                     gap="16px"
                 >
+                    <sw-switch-field
+                        v-model:value="config.enableWidgets"
+                        :label="$tc('flizpay-config.options.enableWidgetsLabel')"
+                        :helpText="$tc('flizpay-config.options.enableWidgetsHelpText')"
+                        :disabled="isLoading"
+                    />
+                    <sw-switch-field
+                        v-model:value="config.enableErrorReporting"
+                        :label="$tc('flizpay-config.options.enableErrorReportingLabel')"
+                        :helpText="$tc('flizpay-config.options.enableErrorReportingHelpText')"
+                        :disabled="isLoading || !!currentSalesChannelId"
+                    />
                     {% block flizpay_settings_enable_logging %}
                     <sw-switch-field
-                        v-model="config.enableLogging"
+                        v-model:value="config.enableLogging"
                         :label="$tc('flizpay-config.options.enableLoggingLabel')"
                         :helpText="$tc('flizpay-config.options.enableLoggingHelpText')"
                         :disabled="isLoading"
