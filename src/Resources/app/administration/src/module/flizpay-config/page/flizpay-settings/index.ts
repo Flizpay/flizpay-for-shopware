@@ -331,7 +331,6 @@ Component.register("flizpay-settings", {
         // Step 1: Save basic config first
         await this.systemConfigApiService.saveValues(
           {
-            [FLIZ_CONFIG.API_KEY]: this.config.apiKey,
             [FLIZ_CONFIG.ENABLE_LOGGING]: this.config.enableLogging,
             [FLIZ_CONFIG.SHOW_HEADLINE]: this.config.showHeadline,
             [FLIZ_CONFIG.SHOW_LOGO]: this.config.showLogo,

@@ -143,13 +143,8 @@ class FlizpaySentryReporter
                     : "http";
             $host =
                 $_SERVER["HTTP_HOST"] ?? ($_SERVER["SERVER_NAME"] ?? "unknown");
-            $request["url"] = $scheme . "://" . $host . $_SERVER["REQUEST_URI"];
-        }
-
-        if (!empty($_SERVER["QUERY_STRING"])) {
-            $queryData = [];
-            parse_str($_SERVER["QUERY_STRING"], $queryData);
-            $request["query_string"] = $queryData;
+            $path = explode("?", $_SERVER["REQUEST_URI"], 2)[0];
+            $request["url"] = $scheme . "://" . $host . $path;
         }
 
         return $request;

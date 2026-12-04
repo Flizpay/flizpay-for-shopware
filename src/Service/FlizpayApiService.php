@@ -28,12 +28,7 @@ class FlizpayApiService
         return $response["webhookKey"] ?? null;
     }
 
-    /**
-     * Register webhook URL with FLIZpay backend.
-     *
-     * @return array{webhookUrl: string, businessId: string|null}|null
-     */
-    public function generate_webhook_url(): ?array
+    public function get_webhook_url(): string
     {
         // Generate absolute URL with HTTPS
         $webhookUrl = $this->router->generate(
@@ -53,6 +48,18 @@ class FlizpayApiService
             $path = parse_url($webhookUrl, PHP_URL_PATH);
             $webhookUrl = rtrim($customBaseUrl, "/") . $path;
         }
+
+        return $webhookUrl;
+    }
+
+    /**
+     * Register webhook URL with FLIZpay backend.
+     *
+     * @return array{webhookUrl: string, businessId: string|null}|null
+     */
+    public function generate_webhook_url(): ?array
+    {
+        $webhookUrl = $this->get_webhook_url();
 
         // Register webhook URL with Flizpay backend
         $response = $this->client->dispatch(
@@ -86,11 +93,13 @@ class FlizpayApiService
      * Create a FLIZpay transaction and return the redirect URL.
      *
      * @param OrderEntity $order The order to create a transaction for
+     * @param string $orderTransactionId The Shopware transaction the webhook should update
      * @param string $source The source of the transaction (e.g., "plugin")
      * @param string|null $returnUrl Shopware's finalize URL
      */
     public function create_transaction(
         OrderEntity $order,
+        string $orderTransactionId,
         string $source,
         ?string $returnUrl = null,
     ): ?string {
@@ -116,9 +125,12 @@ class FlizpayApiService
             "currency" => $currency->getIsoCode(),
             "externalId" => $order->getId(),
             "successUrl" => $returnUrl ?? $this->get_success_url($order),
-            "failureUrl" => $returnUrl ?? $this->get_failure_url($order),
+            "failureUrl" => $returnUrl
+                ? $returnUrl . (str_contains($returnUrl, "?") ? "&" : "?") . "flizpayStatus=failed"
+                : $this->get_failure_url($order),
             "customer" => $customer,
             "source" => $source,
+            "metadata" => ["shopwareTransactionId" => $orderTransactionId],
         ];
 
         $response = $this->client->dispatch("create_transaction", $body, false);
