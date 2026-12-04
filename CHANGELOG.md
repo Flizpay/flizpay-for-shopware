@@ -5,6 +5,22 @@ All notable changes to the FLIZpay Payment Gateway for Shopware 6 will be docume
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.1] - 2026-12-04
+
+### Changed
+
+- Request a new webhook key with POST
+- Leave query strings out of error reports
+
+### Fixed
+
+- Saving unchanged settings keeps the connection verified instead of requesting a new webhook key and clearing the API key
+- A failed settings save keeps the previous API key and connection
+- After a domain change, saving registers the new webhook URL with the existing webhook key
+- Customers returning from FLIZpay before the payment webhook arrives no longer see a payment error
+- Payment webhooks update the transaction that started the payment, not the order's first transaction
+- A retried payment webhook marks the order paid when the discount was already recorded
+
 ## [1.1.0] - 2026-11-12
 
 ### Added
