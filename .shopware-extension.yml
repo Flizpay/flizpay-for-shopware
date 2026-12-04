@@ -10,3 +10,5 @@ build:
                 paths:
                     - composer.lock
                     - vendor
+                    - tests
+                    - phpunit.xml.dist

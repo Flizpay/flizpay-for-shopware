@@ -57,3 +57,7 @@ yarn.lock
 ###> OS ###
 Thumbs.db
 .DS_Store
+
+!tests/visual/package-lock.json
+/tests/visual/test-results/
+/tests/visual/playwright-report/

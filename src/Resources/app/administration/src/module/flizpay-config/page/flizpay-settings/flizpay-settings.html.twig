@@ -91,7 +91,7 @@
                         :label="$tc('flizpay-config.api.apiKeyLabel')"
                         :placeholder="$tc('flizpay-config.api.apiKeyPlaceholder')"
                         :helpText="$tc('flizpay-config.api.apiKeyHelpText')"
-                        :disabled="isLoading"
+                        :disabled="isLoading || !!currentSalesChannelId"
                     >
                     </mt-password-field>
                     {% endblock %}

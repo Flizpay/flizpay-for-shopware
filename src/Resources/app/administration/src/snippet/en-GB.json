@@ -29,7 +29,7 @@
       "title": "API Configuration",
       "apiKeyLabel": "API Key",
       "apiKeyPlaceholder": "Enter your FLIZpay API key...",
-      "apiKeyHelpText": "Your FLIZpay API key for authentication. Get this from your FLIZpay merchant dashboard."
+      "apiKeyHelpText": "Your FLIZpay API key for authentication. Get this from your FLIZpay merchant dashboard. Configure under All sales channels."
     },
     "options": {
       "title": "Payment Options",

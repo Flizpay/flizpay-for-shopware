@@ -18,7 +18,6 @@ class FlizpayApi
 {
     private const API_BASE_URL = "https://api.flizpay.de";
 
-    private ?string $api_key = null;
     private array $routes;
     private Client $httpClient;
     private LoggerInterface $logger;
@@ -61,20 +60,14 @@ class FlizpayApi
      */
     private function getApiKey(): string
     {
-        if ($this->api_key === null) {
-            $this->api_key = $this->systemConfigService->get(
-                "FlizpayForShopware.config.apiKey",
-                $this->salesChannelId,
-            );
+        $apiKey = $this->systemConfigService->getString(
+            "FlizpayForShopware.config.apiKey",
+            $this->salesChannelId,
+        );
+        if ($apiKey === "") {
+            throw new \RuntimeException("Flizpay API key not configured.");
         }
-
-        if (empty($this->api_key)) {
-            throw new \RuntimeException(
-                "Flizpay API key not configured. Please configure it in the plugin settings.",
-            );
-        }
-
-        return $this->api_key;
+        return $apiKey;
     }
 
     /**

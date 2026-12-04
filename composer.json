@@ -42,5 +42,8 @@
     "allow-plugins": {
       "symfony/runtime": true
     }
+  },
+  "require-dev": {
+    "phpunit/phpunit": "^11.5"
   }
 }

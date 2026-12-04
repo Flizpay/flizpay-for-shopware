@@ -29,7 +29,7 @@
       "title": "API-Konfiguration",
       "apiKeyLabel": "API-Schlüssel",
       "apiKeyPlaceholder": "Gib deinen FLIZpay API-Schlüssel ein...",
-      "apiKeyHelpText": "Dein FLIZpay API-Schlüssel zur Authentifizierung. Erhalte diesen in deinem FLIZpay-Händler-Dashboard."
+      "apiKeyHelpText": "Dein FLIZpay API-Schlüssel zur Authentifizierung. Erhalte diesen in deinem FLIZpay-Händler-Dashboard. Unter Alle Verkaufskanäle konfigurieren."
     },
     "options": {
       "title": "Zahlungsoptionen",
