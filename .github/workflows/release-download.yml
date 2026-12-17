@@ -1,0 +1,49 @@
+name: Publish latest Shopware plugin download
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Published release tag, e.g. v1.1.1"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.event.release.tag_name }}
+    steps:
+      - name: Verify the versioned ZIP and publish a stable filename
+        shell: bash
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "Expected a release tag in the form v1.2.3" >&2
+            exit 1
+          fi
+          archive="FlizpayForShopware-${TAG#v}.zip"
+          gh release download "$TAG" -p "$archive" -p "$archive.sha256" -p FlizpayForShopware.zip
+
+          read -r checksum _ < "$archive.sha256"
+          printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check -
+          version=$(unzip -p "$archive" FlizpayForShopware/composer.json | jq -r .version)
+          if [[ "v$version" != "$TAG" ]]; then
+            echo "Plugin version does not match the release tag" >&2
+            exit 1
+          fi
+
+          if [[ -f FlizpayForShopware.zip ]]; then
+            cmp "$archive" FlizpayForShopware.zip
+          else
+            cp "$archive" FlizpayForShopware.zip
+            gh release upload "$TAG" FlizpayForShopware.zip
+          fi
